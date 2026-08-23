@@ -1,0 +1,11 @@
+@import 'leaflet/dist/leaflet.css';
+
+@font-face { font-family: 'General Sans'; src: url('/assets/GeneralSans-Medium.otf') format('opentype'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'General Sans'; src: url('/assets/GeneralSans-MediumItalic.otf') format('opentype'); font-weight: 500; font-style: italic; font-display: swap; }
+@font-face { font-family: 'General Sans'; src: url('/assets/GeneralSans-Semibold.otf') format('opentype'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'General Sans'; src: url('/assets/GeneralSans-SemiboldItalic.otf') format('opentype'); font-weight: 600; font-style: italic; font-display: swap; }
+
+* { box-sizing: border-box; }
+html, body { width: 100%; min-height: 100%; margin: 0; }
+body { font-family: 'General Sans', 'Segoe UI', Arial, sans-serif; font-weight: 500; font-synthesis: none; background: #dfe5e5; }
+strong, b { font-weight: 600; }

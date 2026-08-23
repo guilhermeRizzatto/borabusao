@@ -1,0 +1,223 @@
+<main class="app-shell" [class.map-theme--dark]="modoMapa === 'escuro'">
+  <div #mapa class="map" aria-label="Mapa de linhas e ônibus"></div>
+
+  <div class="map-controls map-controls--top">
+    <button type="button" class="round-button" aria-label="Atualizar linhas ativas agora" (click)="atualizarAtivas()">
+      <ng-icon name="mynaRefreshAlt" />
+    </button>
+    <div class="zoom-buttons">
+      <button type="button" aria-label="Aproximar mapa" (click)="zoom(1)"><ng-icon name="mynaPlus" /></button>
+      <button type="button" aria-label="Afastar mapa" (click)="zoom(-1)"><ng-icon name="mynaMinus" /></button>
+    </div>
+    <button type="button" class="round-button" aria-label="Usar minha localização" (click)="localizar()">
+      <ng-icon name="mynaLocationSelectedSolid" />
+    </button>
+    <button type="button" class="round-button" [class.round-button--active]="painelMapaAberto"
+      aria-label="Selecionar estilo do mapa" [attr.aria-expanded]="painelMapaAberto" (click)="alternarPainelMapa()">
+      <ng-icon name="mynaLayersThree" />
+    </button>
+  </div>
+
+  @if (painelMapaAberto) {
+    <aside class="map-style-panel glass" aria-label="Estilo do mapa">
+      <header>
+        <div>
+          <strong>Estilo do mapa</strong>
+          <small>Escolha a aparência</small>
+        </div>
+        <button type="button" aria-label="Fechar estilos do mapa" (click)="alternarPainelMapa()"><ng-icon name="mynaX" /></button>
+      </header>
+
+      <div class="theme-options" role="group" aria-label="Tema do mapa">
+        <button type="button" [class.selected]="modoMapa === 'claro'" (click)="selecionarModoMapa('claro')">
+          <ng-icon name="mynaSun" /> Claro
+        </button>
+        <button type="button" [class.selected]="modoMapa === 'escuro'" (click)="selecionarModoMapa('escuro')">
+          <ng-icon name="mynaMoon" /> Escuro
+        </button>
+      </div>
+
+      <span class="panel-label">Provedor</span>
+      <div class="provider-options">
+        @for (provedor of provedoresMapa; track provedor.id) {
+          <button type="button" [class.selected]="provedorMapa === provedor.id"
+            [class.incompatible]="!provedorCompativel(provedor.id, modoMapa)"
+            (click)="selecionarProvedorMapa(provedor.id)">
+            <span class="provider-preview provider-preview--{{ provedor.id }}"></span>
+            <span><strong>{{ provedor.nome }}</strong><small>{{ provedor.descricao }}</small></span>
+          </button>
+        }
+      </div>
+      <small class="panel-note">Todos funcionam sem chave de API.</small>
+    </aside>
+  }
+
+  @if (!listaAberta) {
+    <nav class="quick-actions" aria-label="Listas salvas">
+      <button type="button" (click)="abrirLista('ativas')" aria-label="Linhas ativas">
+        @if (locais.listar('ativas').length) { <span class="count">{{ locais.listar('ativas').length }}</span> }
+        <ng-icon name="mynaEyeSolid" />
+      </button>
+      <button type="button" (click)="abrirLista('favoritas')" aria-label="Linhas favoritas">
+        <ng-icon name="mynaHeartSolid" />
+      </button>
+      <button type="button" (click)="abrirLista('recentes')" aria-label="Linhas recentes">
+        <ng-icon name="mynaClockCircleSolid" />
+      </button>
+    </nav>
+
+    <form class="search-bar glass" (ngSubmit)="buscar()">
+      <ng-icon name="mynaSearch" />
+      <input name="busca" [(ngModel)]="termoBusca" autocomplete="off" placeholder="Pesquisar linhas, ônibus..." aria-label="Pesquisar linhas" />
+      <button type="submit" aria-label="Buscar" [disabled]="carregando"><ng-icon name="mynaArrowRight" /></button>
+    </form>
+  }
+
+  @if (listaAberta) {
+    <section class="results-panel glass" aria-live="polite">
+      <header class="results-header">
+        @switch (listaAberta) {
+          @case ('busca') { <ng-icon name="mynaSearch" /> }
+          @case ('recentes') { <ng-icon name="mynaClockCircleSolid" /> }
+          @case ('favoritas') { <ng-icon name="mynaHeartSolid" /> }
+          @case ('ativas') { <ng-icon name="mynaEyeSolid" /> }
+        }
+
+        @if (listaAberta === 'busca') {
+          <form class="results-search" (ngSubmit)="buscar()">
+            <label>
+              <small>Resultados</small>
+              <input name="buscaResultados" [(ngModel)]="termoBusca" autocomplete="off" aria-label="Pesquisar outra linha" />
+            </label>
+            <button type="submit" aria-label="Buscar novamente" [disabled]="carregando"><ng-icon name="mynaArrowRight" /></button>
+          </form>
+        } @else {
+          <div>
+            <span>{{ tituloLista() }}</span>
+            @switch (listaAberta) {
+              @case ('recentes') { <small>Suas últimas pesquisas</small> }
+              @case ('favoritas') { <small>Linhas que você salvou</small> }
+              @case ('ativas') { <small>Em exibição no mapa</small> }
+            }
+          </div>
+        }
+        <button type="button" aria-label="Fechar resultados" (click)="fecharLista()"><ng-icon name="mynaX" /></button>
+      </header>
+
+      <div class="results-list">
+        @if (carregando && !linhasExibidas.length) { <p class="feedback">Carregando linhas...</p> }
+        @if (mensagem) { <p class="feedback">{{ mensagem }}</p> }
+
+        @for (linha of linhasExibidas; track linha.id) {
+          <article class="line-card" (click)="selecionarLinha(linha)">
+            <div class="line-card__main">
+              <strong class="line-badge" [style.background]="corLinha(linha)">{{ linha.letreiro }}-{{ linha.letreiroSecundario }}</strong>
+              <div class="destinations">
+                <strong><ng-icon name="mynaArrowRight" /> {{ origemLinha(linha) }}</strong>
+                <span><ng-icon name="mynaArrowRight" class="arrow--left" /> {{ destinoLinha(linha) }}</span>
+              </div>
+              <button type="button" class="favorite" [class.favorite--active]="locais.contem('favoritas', linha.id)"
+                aria-label="Alternar linha favorita" (click)="alternarFavorita($event, linha)">
+                <ng-icon [name]="locais.contem('favoritas', linha.id) ? 'mynaHeartSolid' : 'mynaHeart'" />
+              </button>
+            </div>
+            <div class="line-card__actions">
+              <div class="line-window-slot">
+                @if (janelaLinha(linha); as janela) {
+                  @if (janela.carregando) {
+                    <small>Consultando...</small>
+                  } @else if (janela.anterior || janela.proxima) {
+                    <small>Última {{ janela.anterior || '—' }}</small>
+                    <strong>Próx. {{ janela.proxima || '—' }}</strong>
+                  }
+                }
+              </div>
+              <button type="button" (click)="exibirTempoReal($event, linha)"><ng-icon name="mynaNavigationSolid" /> Tempo real</button>
+              <button type="button" (click)="exibirHorarios($event, linha)"><ng-icon name="mynaCalendar" /> Horários</button>
+              <button type="button"><ng-icon name="mynaMapSolid" /> Itinerário</button>
+            </div>
+          </article>
+        }
+      </div>
+    </section>
+  }
+
+  @if (carregandoHorarios || detalhesLinha || mensagemHorarios) {
+    <section class="schedule-panel glass" aria-live="polite" aria-label="Horários da linha">
+      <header class="schedule-header">
+        <div>
+          <small>Horários programados</small>
+          <strong>{{ detalhesLinha?.codigoLinha || termoBusca }}</strong>
+          @if (detalhesLinha) { <span>{{ detalhesLinha.nomeLinha }}</span> }
+        </div>
+        <button type="button" aria-label="Fechar horários" (click)="fecharHorarios()"><ng-icon name="mynaX" /></button>
+      </header>
+
+      @if (carregandoHorarios) {
+        <p class="schedule-feedback">Carregando horários...</p>
+      } @else if (mensagemHorarios) {
+        <p class="schedule-feedback">{{ mensagemHorarios }}</p>
+      } @else if (detalhesLinha) {
+        <div class="day-selector" role="group" aria-label="Tipo de dia">
+          <button type="button" [class.selected]="tipoDiaSelecionado === 0" (click)="selecionarTipoDia(0)">Dias úteis</button>
+          <button type="button" [class.selected]="tipoDiaSelecionado === 1" (click)="selecionarTipoDia(1)">Sábado</button>
+          <button type="button" [class.selected]="tipoDiaSelecionado === 2" (click)="selecionarTipoDia(2)">Domingo</button>
+        </div>
+
+        <div class="direction-selector" role="group" aria-label="Sentido da linha">
+          <button type="button" [class.selected]="sentidoHorario === 'ida'" (click)="selecionarSentidoHorario('ida')">
+            <small>Sentido</small><span>{{ nomeSentidoHorario('ida') }}</span>
+          </button>
+          <button type="button" [class.selected]="sentidoHorario === 'volta'" (click)="selecionarSentidoHorario('volta')">
+            <small>Sentido</small><span>{{ nomeSentidoHorario('volta') }}</span>
+          </button>
+        </div>
+
+        <div class="schedule-content">
+          @if (horariosSelecionados().length) {
+            @if (possuiJanelaAtual()) {
+              <div class="current-window">
+                <div>
+                  <small>Última partida</small>
+                  <strong>{{ horarioJanela('anterior') }}</strong>
+                </div>
+                <span class="window-line"><i></i></span>
+                <div class="current-window__next">
+                  <small>Próxima partida</small>
+                  <strong>{{ horarioJanela('proximo') }}</strong>
+                </div>
+              </div>
+            }
+
+            <div class="schedule-caption">
+              <strong>Todas as partidas</strong>
+              <span>{{ horariosSelecionados().length }} horários</span>
+            </div>
+
+            <div class="departure-list">
+              @for (faixa of partidasSelecionadas(); track faixa.faixaHoraria) {
+                <div class="departure-row">
+                  <span class="departure-hour">{{ faixa.faixaHoraria.toString().padStart(2, '0') }}h</span>
+                  <div class="departure-times">
+                    @for (partida of faixa.horariosProgramados; track partida.horario) {
+                      <span [class.accessible]="partida.veiculoAcessivel"
+                        [class.departure--previous]="destaqueHorario(partida) === 'anterior'"
+                        [class.departure--next]="destaqueHorario(partida) === 'proximo'">
+                        {{ partida.horario }}
+                      </span>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+            <p class="accessibility-note"><span></span> Partida com veículo acessível</p>
+          } @else {
+            <p class="schedule-feedback">Não há partidas programadas para este dia e sentido.</p>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (carregando || carregandoHorarios) { <div class="loading-line"></div> }
+</main>
