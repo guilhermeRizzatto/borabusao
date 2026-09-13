@@ -25,6 +25,7 @@ import {
 import * as L from 'leaflet';
 import { finalize, Subscription } from 'rxjs';
 import { LinhasLocaisService } from '../../services/linhas-locais.service';
+import { GtfsLocalService, ParadaGtfs, SentidoGtfs } from '../../services/gtfs-local.service';
 import {
   DetalhesLinhaItinerarios,
   HorarioProgramado,
@@ -52,6 +53,14 @@ interface JanelaPartidasLinha {
   carregando: boolean;
 }
 
+interface ItinerarioRenderizado {
+  camada: L.LayerGroup;
+  camadaSetas: L.LayerGroup;
+  camadaParadas: L.LayerGroup;
+  linha: LinhaSptrans;
+  coordenadas: Array<[number, number]>;
+}
+
 @Component({
   selector: 'app-inicio',
   imports: [FormsModule, NgIcon],
@@ -73,6 +82,7 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
   carregando = false;
   mensagem = '';
   painelMapaAberto = false;
+  exibirPontosParada = true;
   detalhesLinha?: DetalhesLinhaItinerarios;
   carregandoHorarios = false;
   mensagemHorarios = '';
@@ -90,10 +100,9 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
   private camadaBase?: L.TileLayer;
   private readonly camadaVeiculos = L.layerGroup();
   private readonly camadaItinerario = L.layerGroup();
+  private readonly itinerariosPorLinha = new Map<number, ItinerarioRenderizado>();
   private readonly marcadoresVeiculos = new Map<number, Map<string, L.Marker>>();
   private readonly animacoesMarcadores = new Map<L.Marker, number>();
-  private linhaItinerario?: LinhaSptrans;
-  private itinerarioAtual?: L.Polyline;
   private marcadorLocalizacao?: L.Marker;
   private readonly centroSaoPaulo: L.LatLngExpression = [-23.4862, -46.7237];
   private readonly chavePreferenciasMapa = 'borabusao.mapa.preferencias';
@@ -105,6 +114,7 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
 
   constructor(
     private readonly olhovivo: OlhovivoService,
+    private readonly gtfs: GtfsLocalService,
     public readonly locais: LinhasLocaisService,
   ) {}
 
@@ -119,6 +129,7 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
 
     this.aplicarCamadaBase();
     this.mapa.on('locationfound', (evento: L.LocationEvent) => this.mostrarLocalizacao(evento));
+    this.mapa.on('zoomend', () => this.atualizarVisibilidadeSetas());
 
     this.camadaVeiculos.addTo(this.mapa);
     this.camadaItinerario.addTo(this.mapa);
@@ -181,7 +192,14 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
     evento.stopPropagation();
     this.selecionarLinha(linha);
     if (!this.locais.contem('ativas', linha.id)) this.locais.alternar('ativas', linha);
-    this.carregarPosicoes(linha);
+    this.carregarItinerario(linha);
+    this.carregarPosicoes(linha, true, false);
+  }
+
+  exibirItinerario(evento: Event, linha: LinhaSptrans): void {
+    evento.stopPropagation();
+    this.selecionarLinha(linha);
+    this.carregarItinerario(linha);
   }
 
   exibirHorarios(evento: Event, linha: LinhaSptrans): void {
@@ -276,6 +294,15 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
     this.painelMapaAberto = !this.painelMapaAberto;
   }
 
+  alternarPontosParada(): void {
+    this.exibirPontosParada = !this.exibirPontosParada;
+    this.itinerariosPorLinha.forEach(({ camada, camadaParadas }) => {
+      const paradasVisiveis = camada.hasLayer(camadaParadas);
+      if (this.exibirPontosParada && !paradasVisiveis) camadaParadas.addTo(camada);
+      if (!this.exibirPontosParada && paradasVisiveis) camada.removeLayer(camadaParadas);
+    });
+  }
+
   selecionarModoMapa(modo: ModoMapa): void {
     this.modoMapa = modo;
     if (!this.provedorCompativel(this.provedorMapa, modo)) this.provedorMapa = 'carto';
@@ -292,17 +319,27 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
     return this.provedoresMapa.find((item) => item.id === provedor)?.modos.includes(modo) ?? false;
   }
 
-  renderizarItinerario(coordenadas: Array<[number, number]>, linha?: LinhaSptrans): void {
-    if (!this.mapa || coordenadas.length < 2) return;
-    this.camadaItinerario.clearLayers();
-    this.linhaItinerario = linha;
-    this.itinerarioAtual = L.polyline(coordenadas, {
-      color: linha ? this.corLinha(linha) : '#657070',
-      weight: 5,
-      opacity: 0.85,
+  renderizarItinerario(coordenadas: Array<[number, number]>, linha: LinhaSptrans): L.LayerGroup | undefined {
+    if (!this.mapa || coordenadas.length < 2) return undefined;
+
+    const itinerarioAnterior = this.itinerariosPorLinha.get(linha.id);
+    if (itinerarioAnterior) this.camadaItinerario.removeLayer(itinerarioAnterior.camada);
+
+    const camadaDaLinha = L.layerGroup().addTo(this.camadaItinerario);
+    const camadaSetas = L.layerGroup();
+    const camadaParadas = L.layerGroup();
+    if (this.exibirPontosParada) camadaParadas.addTo(camadaDaLinha);
+    this.itinerariosPorLinha.set(linha.id, { camada: camadaDaLinha, camadaSetas, camadaParadas, linha, coordenadas });
+    const itinerario = L.polyline(coordenadas, {
+      color: this.corLinha(linha),
+      weight: 9,
+      opacity: 1,
     })
-      .addTo(this.camadaItinerario);
-    this.mapa.fitBounds(this.itinerarioAtual.getBounds(), { padding: [35, 35] });
+      .addTo(camadaDaLinha);
+    this.atualizarSetasItinerarios();
+    this.atualizarVisibilidadeSetas();
+    this.mapa.fitBounds(itinerario.getBounds(), { padding: [35, 35] });
+    return camadaDaLinha;
   }
 
   corLinha(linha: LinhaSptrans): string {
@@ -326,7 +363,144 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
     return ({ busca: 'Resultados', recentes: 'Linhas recentes', favoritas: 'Linhas favoritas', ativas: 'Linhas ativas' } as const)[this.listaAberta ?? 'busca'];
   }
 
-  private carregarPosicoes(linha: LinhaSptrans, limpar = true): void {
+  private carregarItinerario(linha: LinhaSptrans): void {
+    this.carregando = true;
+    this.mensagem = '';
+    this.gtfs.buscarLinha(this.letreiroCompleto(linha)).pipe(finalize(() => this.carregando = false)).subscribe({
+      next: (linhaGtfs) => {
+        const sentido = this.selecionarSentidoGtfs(linhaGtfs.sentidos, linha);
+        const paradasValidas = sentido?.paradas.filter((parada) =>
+          Number.isFinite(parada.latitude) && Number.isFinite(parada.longitude),
+        ) ?? [];
+        const trajeto = sentido?.trajeto.filter((coordenada) =>
+          Number.isFinite(coordenada[0]) && Number.isFinite(coordenada[1]),
+        ) ?? [];
+
+        if (trajeto.length < 2) {
+          this.mensagem = 'Não há trajeto GTFS disponível para esta linha e sentido.';
+          return;
+        }
+
+        const camadaDaLinha = this.renderizarItinerario(trajeto, linha);
+        if (camadaDaLinha) {
+          const camadaParadas = this.itinerariosPorLinha.get(linha.id)?.camadaParadas;
+          if (camadaParadas) this.adicionarParadasItinerario(paradasValidas, linha, camadaParadas);
+        }
+      },
+      error: () => this.mensagem = 'Esta linha ainda não está disponível no GTFS local.',
+    });
+  }
+
+  private selecionarSentidoGtfs(sentidos: SentidoGtfs[], linha: LinhaSptrans): SentidoGtfs | undefined {
+    const destinoEsperado = this.normalizarTexto(this.destinoLinha(linha));
+    return sentidos.find((sentido) => {
+      const destinoGtfs = this.normalizarTexto(sentido.destino);
+      return destinoEsperado.includes(destinoGtfs) || destinoGtfs.includes(destinoEsperado);
+    }) ?? sentidos.find((sentido) => sentido.sentidoGtfs === (linha.sentido === 2 ? 0 : 1)) ?? sentidos[0];
+  }
+
+  private normalizarTexto(texto: string): string {
+    return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  }
+
+  private adicionarParadasItinerario(
+    paradas: ParadaGtfs[],
+    linha: LinhaSptrans,
+    camadaParadas: L.LayerGroup,
+  ): void {
+    paradas.forEach((parada) => {
+      L.marker([parada.latitude, parada.longitude], {
+        icon: L.divIcon({
+          className: 'bus-stop-marker-icon',
+          html: `<span class="bus-stop-marker" style="--stop-color: ${this.corLinha(linha)}">P</span>`,
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+          popupAnchor: [0, -10],
+        }),
+      })
+        .bindPopup(`<strong>${parada.nome}</strong>${parada.endereco ? `<br>${parada.endereco}` : ''}`)
+        .addTo(camadaParadas);
+    });
+  }
+
+  private atualizarSetasItinerarios(): void {
+    this.itinerariosPorLinha.forEach((itinerario) => {
+      itinerario.camadaSetas.clearLayers();
+      this.adicionarSetasItinerario(itinerario);
+    });
+  }
+
+  private atualizarVisibilidadeSetas(): void {
+    if (!this.mapa) return;
+    const exibirSetas = this.mapa.getZoom() >= 15;
+
+    this.itinerariosPorLinha.forEach(({ camada, camadaSetas }) => {
+      const setasVisiveis = camada.hasLayer(camadaSetas);
+      if (exibirSetas && !setasVisiveis) camadaSetas.addTo(camada);
+      if (!exibirSetas && setasVisiveis) camada.removeLayer(camadaSetas);
+    });
+  }
+
+  private adicionarSetasItinerario(itinerario: ItinerarioRenderizado): void {
+    const { coordenadas, linha, camadaSetas } = itinerario;
+    const intervaloExclusivo = Math.max(1, Math.ceil((coordenadas.length - 1) / 20));
+    const intervaloCompartilhado = Math.max(1, Math.ceil((coordenadas.length - 1) / 5));
+    const outrosSentidos = [...this.itinerariosPorLinha.values()].filter((outro) =>
+      outro.linha.id !== linha.id
+      && this.letreiroCompleto(outro.linha) === this.letreiroCompleto(linha)
+      && outro.linha.sentido !== linha.sentido,
+    );
+    const pontosOutrosSentidos = new Set(
+      outrosSentidos.flatMap((outro) => outro.coordenadas.map((coordenada) => this.chaveCoordenada(coordenada))),
+    );
+    const menorId = Math.min(linha.id, ...outrosSentidos.map((outro) => outro.linha.id));
+
+    let tipoAnterior: boolean | undefined;
+    let pontosDesdeSeta = Number.POSITIVE_INFINITY;
+
+    for (let indice = 0; indice < coordenadas.length - 1; indice++) {
+      const inicio = coordenadas[indice];
+      const fim = coordenadas[indice + 1];
+      const trechoBidirecional = pontosOutrosSentidos.has(this.chaveCoordenada(inicio));
+      const intervaloAtual = trechoBidirecional ? intervaloCompartilhado : intervaloExclusivo;
+      if (tipoAnterior !== trechoBidirecional) pontosDesdeSeta = intervaloAtual;
+      tipoAnterior = trechoBidirecional;
+
+      if (pontosDesdeSeta < intervaloAtual) {
+        pontosDesdeSeta++;
+        continue;
+      }
+      pontosDesdeSeta = 0;
+      if (trechoBidirecional && linha.id !== menorId) continue;
+
+      const posicao: L.LatLngExpression = [
+        (inicio[0] + fim[0]) / 2,
+        (inicio[1] + fim[1]) / 2,
+      ];
+      const angulo = Math.atan2(-(fim[0] - inicio[0]), fim[1] - inicio[1]) * 180 / Math.PI;
+      const classe = trechoBidirecional ? 'route-direction route-direction--double' : 'route-direction';
+      const conteudo = trechoBidirecional
+        ? '<i class="route-chevron route-chevron--back"></i><i class="route-chevron"></i>'
+        : '<i class="route-chevron"></i>';
+      const tamanho: L.PointExpression = trechoBidirecional ? [22, 10] : [12, 10];
+
+      L.marker(posicao, {
+        interactive: false,
+        icon: L.divIcon({
+          className: 'route-arrow-icon',
+          html: `<span class="${classe}" style="transform: rotate(${angulo}deg)">${conteudo}</span>`,
+          iconSize: tamanho,
+          iconAnchor: trechoBidirecional ? [11, 5] : [6, 5],
+        }),
+      }).addTo(camadaSetas);
+    }
+  }
+
+  private chaveCoordenada(coordenada: [number, number]): string {
+    return `${coordenada[0].toFixed(5)},${coordenada[1].toFixed(5)}`;
+  }
+
+  private carregarPosicoes(linha: LinhaSptrans, limpar = true, ajustarMapa = true): void {
     this.carregando = true;
     this.olhovivo.buscarPosicoes(linha.id).pipe(finalize(() => this.carregando = false)).subscribe({
       next: (posicao) => {
@@ -368,7 +542,7 @@ export class InicioComponent implements AfterViewInit, OnDestroy {
           marcadoresDaLinha.delete(veiculo);
         });
 
-        if (limpar && marcadores.length && this.mapa) {
+        if (limpar && ajustarMapa && marcadores.length && this.mapa) {
           this.mapa.fitBounds(L.featureGroup(marcadores).getBounds(), { padding: [45, 45], maxZoom: 17 });
         }
       },

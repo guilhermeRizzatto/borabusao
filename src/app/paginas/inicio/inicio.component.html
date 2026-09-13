@@ -37,6 +37,13 @@
         </button>
       </div>
 
+      <div class="map-content-option">
+        <span><strong>Pontos de parada</strong><small>Exibir os pontos sobre as rotas</small></span>
+        <button type="button" class="switch-button" [class.selected]="exibirPontosParada"
+          [attr.aria-pressed]="exibirPontosParada" aria-label="Exibir pontos de parada"
+          (click)="alternarPontosParada()"><span></span></button>
+      </div>
+
       <span class="panel-label">Provedor</span>
       <div class="provider-options">
         @for (provedor of provedoresMapa; track provedor.id) {
@@ -134,7 +141,7 @@
               </div>
               <button type="button" (click)="exibirTempoReal($event, linha)"><ng-icon name="mynaNavigationSolid" /> Tempo real</button>
               <button type="button" (click)="exibirHorarios($event, linha)"><ng-icon name="mynaCalendar" /> Horários</button>
-              <button type="button"><ng-icon name="mynaMapSolid" /> Itinerário</button>
+              <button type="button" (click)="exibirItinerario($event, linha)"><ng-icon name="mynaMapSolid" /> Itinerário</button>
             </div>
           </article>
         }

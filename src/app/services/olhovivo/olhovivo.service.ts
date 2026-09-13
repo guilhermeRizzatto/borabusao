@@ -52,7 +52,7 @@ export interface DetalhesLinhaItinerarios {
 
 @Injectable({ providedIn: 'root' })
 export class OlhovivoService {
-  private readonly baseUrl = 'http://192.168.15.5:8080/api/sptrans';
+  private readonly baseUrl = 'http://192.168.15.179:8080/api/sptrans';
 
   constructor(private readonly http: HttpClient) {}
 
